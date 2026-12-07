@@ -18,8 +18,8 @@ public class BlobStorageService : IBlobStorageService
     public Task<string> UploadImageAsync(string blobName, Stream content, string contentType, CancellationToken cancellationToken)
         => _blobService.UploadAsync(_containerName, blobName, content, contentType, cancellationToken);
 
-    public string GenerateImageUrl(string blobName)
-        => _blobService.GenerateSasUrl(_containerName, blobName);
+    public Task<string> GenerateImageUrlAsync(string blobName, CancellationToken cancellationToken)
+        => _blobService.GenerateSasUrlAsync(_containerName, blobName, cancellationToken);
 
     public Task DeleteImageAsync(string blobName, CancellationToken cancellationToken)
         => _blobService.DeleteAsync(_containerName, blobName, cancellationToken);
@@ -27,6 +27,6 @@ public class BlobStorageService : IBlobStorageService
     public Task<string> UploadPlaceholderAsync(string blobName, Stream content, string contentType, CancellationToken cancellationToken)
         => UploadImageAsync(blobName, content, contentType, cancellationToken);
 
-    public string GenerateImageAccessUrl(string blobName)
-        => GenerateImageUrl(blobName);
+    public Task<string> GenerateImageAccessUrlAsync(string blobName, CancellationToken cancellationToken)
+        => GenerateImageUrlAsync(blobName, cancellationToken);
 }

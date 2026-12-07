@@ -94,10 +94,13 @@ public class OpenAiImageStrategy : IImageGeneratorStrategy
             var blobName = $"scenes/{job.SceneId}/generated/{job.Id}.png";
             await _blobStorageService.UploadPlaceholderAsync(blobName, stream, "image/png", cancellationToken);
             uploadedBlobName = blobName;
-            var signedUrl = _blobStorageService.GenerateImageAccessUrl(blobName);
+            var signedUrl = await _blobStorageService.GenerateImageAccessUrlAsync(blobName, cancellationToken);
 
             scene.ImageUrl = signedUrl;
-            scene.ImageUrlExpiresAt = DateTime.UtcNow.AddHours(24);
+            var expiryHours = int.TryParse(
+                _configuration["AZURE_BLOB_SAS_EXPIRY_HOURS"],
+                out var parsedExpiryHours) && parsedExpiryHours > 0 ? parsedExpiryHours : 24;
+            scene.ImageUrlExpiresAt = DateTime.UtcNow.AddHours(expiryHours);
             scene.UpdatedAt = DateTime.UtcNow;
             job.Status = Core.Enums.JobStatus.Completed;
             job.CompletedAt = DateTime.UtcNow;

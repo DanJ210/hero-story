@@ -66,7 +66,11 @@ Consent, private portrait metadata, replacement, disablement, and deletion are o
 
 ## Deployment shape (target)
 
-The architecture is designed for cloud deployment where API and worker are independently scalable compute units over shared SQL/queue/blob backends. The repository itself is configured for local-first development.
+The Vue frontend is hosted separately from the API and worker. The cloud compute topology uses the API and .NET queue worker as distinct services over shared SQL, queue, and blob backends. The worker is a .NET background service and does not use the Azure Functions host. API and worker identities remain separate so their database, storage, queue, and secret permissions can be scoped independently.
+
+Production SQL connections use Microsoft Entra `Active Directory Default` authentication. Queue and blob clients select service-URI authentication with `DefaultAzureCredential`; local connection strings select Azurite only in Development. Blob download links use user-delegation SAS tokens when the client authenticates with managed identity, and account-key SAS tokens when a Development connection string is present.
+
+Both .NET hosts expose unauthenticated `/health/live` and `/health/ready` endpoints. Liveness has no external dependency checks; readiness verifies SQL plus queue and blob-container availability. The API rejects Production startup without a relational database, required JWT issuer and audience, or CORS origins. Production startup also rejects Development storage connection strings and startup-time EF migrations.
 
 ## Related docs
 

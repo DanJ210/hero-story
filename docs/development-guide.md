@@ -65,6 +65,27 @@ The endpoint creates or reuses the user configured by `DEV_AUTH_EMAIL` and issue
 - `tsconfig.json` sets `noEmit`, so type checking does not create adjacent `.js` files.
 - Vite transpiles and bundles production JavaScript into `src/HeroStory.Frontend/dist`, which is ignored by Git.
 
+## Production host readiness
+
+The API, worker, and frontend each have a Dockerfile rooted at the repository directory. The .NET images use ASP.NET Core port `8080`; the frontend image serves the Vite output through Nginx. Build commands use placeholders and must receive deployment-specific non-secret Vite values as build arguments:
+
+- `VITE_API_BASE_URL` defaults to `http://localhost:8080/api`.
+- `VITE_APP_TITLE` defaults to `Hero Story`.
+- `VITE_IMAGE_POLL_INTERVAL_MS` defaults to `3000`.
+- `VITE_DEV_AUTH_ENABLED` defaults to `false`.
+
+The worker Release image consumes an optional Docker BuildKit secret named `sixlabors_license_key`. This keeps the Six Labors license value out of source control and image arguments. The frontend's static-hosted deployment path does not require the frontend container image.
+
+Production .NET processes accept managed-identity configuration without storing account keys or database passwords:
+
+- `AZURE_SQL_SERVER_FQDN` and `AZURE_SQL_DATABASE_NAME` build an encrypted SQL connection with `Authentication=Active Directory Default`.
+- `AZURE_QUEUE_SERVICE_URI` selects queue access through `DefaultAzureCredential`.
+- `AZURE_BLOB_SERVICE_URI` selects blob access through `DefaultAzureCredential`.
+- `AZURE_CLIENT_ID` selects the user-assigned managed identity for both `DefaultAzureCredential` and SQL Active Directory Default authentication.
+- `AZURE_QUEUE_CONNECTION_STRING` and `AZURE_BLOB_CONNECTION_STRING` remain available to local Development and fail in Production.
+
+The API and worker expose `/health/live` for process health and `/health/ready` for SQL, queue, and blob readiness. Production requires `JWT_ISSUER`, `JWT_AUDIENCE`, and HTTPS `CORS_ALLOWED_ORIGINS`; deployment-managed secrets are supplied as `JWT_SECRET` and `OPENAI_API_KEY`. Keep `DB_APPLY_MIGRATIONS` disabled in Production and run the reviewed post-provision migration hook before application rollout.
+
 ## Running tests
 
 - Unit tests: `dotnet test tests/HeroStory.UnitTests/HeroStory.UnitTests.csproj`

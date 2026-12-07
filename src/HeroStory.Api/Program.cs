@@ -29,21 +29,17 @@ if (builder.Environment.IsDevelopment())
 }
 builder.Services.AddHttpContextAccessor();
 
-builder.Services.AddDbContext<AppDbContext>(options =>
+var connectionString = SqlConnectionStringResolver.Resolve(builder.Configuration);
+if (string.IsNullOrWhiteSpace(connectionString) && !builder.Environment.IsDevelopment())
 {
-    var connectionString = builder.Configuration.GetConnectionString("Default")
-        ?? builder.Configuration["SQLSERVER_CONNECTION_STRING"]
-        ?? builder.Configuration["DB_CONNECTION_STRING"];
+    throw new InvalidOperationException(
+        "A relational database connection or AZURE_SQL_SERVER_FQDN/AZURE_SQL_DATABASE_NAME is required in Production.");
+}
 
-    if (!string.IsNullOrWhiteSpace(connectionString))
-    {
-        options.UseSqlServer(connectionString);
-    }
-    else
-    {
-        options.UseInMemoryDatabase("hero-story");
-    }
-});
+builder.Services.AddDbContext<AppDbContext>(options =>
+    _ = string.IsNullOrWhiteSpace(connectionString)
+        ? options.UseInMemoryDatabase("hero-story")
+        : options.UseSqlServer(connectionString));
 builder.Services
     .AddIdentityCore<ApplicationUser>(options =>
     {
@@ -70,6 +66,24 @@ if (string.IsNullOrWhiteSpace(jwtSecret))
         throw new InvalidOperationException("JWT_SECRET is required.");
     }
 }
+var jwtIssuer = builder.Configuration["JWT_ISSUER"];
+var jwtAudience = builder.Configuration["JWT_AUDIENCE"];
+if (!builder.Environment.IsDevelopment())
+{
+    if (string.IsNullOrWhiteSpace(jwtIssuer) || string.IsNullOrWhiteSpace(jwtAudience))
+    {
+        throw new InvalidOperationException("JWT_ISSUER and JWT_AUDIENCE are required in Production.");
+    }
+
+    if (builder.Configuration.GetValue("DB_APPLY_MIGRATIONS", false))
+    {
+        throw new InvalidOperationException(
+            "DB_APPLY_MIGRATIONS must not be enabled in Production. Run reviewed migrations before rollout.");
+    }
+}
+jwtIssuer ??= "http://localhost:8080";
+jwtAudience ??= "http://localhost:5173";
+
 var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret));
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -81,8 +95,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateAudience = true,
             ValidateIssuerSigningKey = true,
             ValidateLifetime = true,
-            ValidIssuer = builder.Configuration["JWT_ISSUER"] ?? "http://localhost:8080",
-            ValidAudience = builder.Configuration["JWT_AUDIENCE"] ?? "http://localhost:5173",
+            ValidIssuer = jwtIssuer,
+            ValidAudience = jwtAudience,
             IssuerSigningKey = signingKey,
             ClockSkew = TimeSpan.Zero
         };
@@ -97,8 +111,21 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddCors(options =>
     options.AddPolicy("default", policy =>
     {
-        var origins = (builder.Configuration["CORS_ALLOWED_ORIGINS"] ?? "http://localhost:5173")
+        var configuredOrigins = builder.Configuration["CORS_ALLOWED_ORIGINS"];
+        if (!builder.Environment.IsDevelopment() && string.IsNullOrWhiteSpace(configuredOrigins))
+        {
+            throw new InvalidOperationException("CORS_ALLOWED_ORIGINS is required in Production.");
+        }
+
+        var origins = (configuredOrigins ?? "http://localhost:5173")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (origins.Length == 0 || origins.Any(origin =>
+                !Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+                || (!builder.Environment.IsDevelopment() && uri.Scheme != Uri.UriSchemeHttps)))
+        {
+            throw new InvalidOperationException("CORS_ALLOWED_ORIGINS must contain valid absolute HTTPS origins in Production.");
+        }
+
         policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod();
     }));
 
@@ -133,6 +160,9 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddHttpClient<OpenAiClient>();
 builder.Services.AddSingleton<AzureQueueClient>();
 builder.Services.AddSingleton<AzureBlobService>();
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<AppDbContext>("sql")
+    .AddCheck<HeroStory.Infrastructure.Health.AzureStorageHealthCheck>("azure-storage");
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IStoryService, StoryService>();
 builder.Services.AddScoped<IStoryCreationService, StoryCreationService>();
@@ -168,7 +198,7 @@ if (!app.Environment.IsDevelopment())
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         context.Response.Headers["X-Frame-Options"] = "DENY";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
-        context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; connect-src 'self' http://localhost:8080; style-src 'self' 'unsafe-inline'; script-src 'self';";
+        context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';";
         await next();
     });
 }
@@ -180,6 +210,11 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
+{
+    Predicate = _ => false
+}).AllowAnonymous();
+app.MapHealthChecks("/health/ready").AllowAnonymous();
 
 if (app.Environment.IsDevelopment() && builder.Configuration.GetValue("DEV_AUTH_ENABLED", false))
 {
