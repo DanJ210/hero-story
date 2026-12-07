@@ -7,7 +7,9 @@ using Microsoft.EntityFrameworkCore;
 var builder = Host.CreateApplicationBuilder(args);
 builder.Configuration.AddEnvironmentVariables();
 var configuration = builder.Configuration;
-var connectionString = configuration["DB_CONNECTION_STRING"] ?? "Server=(localdb)\\MSSQLLocalDB;Database=HeroStoryDb;Trusted_Connection=True;TrustServerCertificate=True";
+var connectionString = configuration.GetConnectionString("Default")
+    ?? configuration["DB_CONNECTION_STRING"]
+    ?? throw new InvalidOperationException("ConnectionStrings:Default or DB_CONNECTION_STRING is required.");
 
 builder.Services.Configure<global::HeroStory.Worker.WorkerOptions>(options =>
 {
@@ -18,8 +20,9 @@ builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlServer(conn
 builder.Services.AddSingleton<AzureQueueClient>();
 builder.Services.AddSingleton<AzureBlobService>();
 builder.Services.AddScoped<IBlobStorageService, BlobStorageService>();
+builder.Services.AddHttpClient<OpenAiClient>();
 builder.Services.AddScoped<global::HeroStory.Worker.IImageGeneratorStrategy, global::HeroStory.Worker.PlaceholderImageStrategy>();
-builder.Services.AddScoped<global::HeroStory.Worker.IImageGeneratorStrategy, global::HeroStory.Worker.DallE3Strategy>();
+builder.Services.AddScoped<global::HeroStory.Worker.IImageGeneratorStrategy, global::HeroStory.Worker.OpenAiImageStrategy>();
 builder.Services.AddHostedService<global::HeroStory.Worker.ImageGenerationWorker>();
 
 var host = builder.Build();

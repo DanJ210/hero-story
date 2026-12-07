@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using HeroStory.Api.Middleware;
 using HeroStory.Api.Services;
 using HeroStory.Core.Entities;
@@ -15,7 +17,11 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Configuration.AddEnvironmentVariables();
 
-builder.Services.AddControllers();
+builder.Services.AddControllers().AddJsonOptions(options =>
+{
+    options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+});
 builder.Services.AddEndpointsApiExplorer();
 if (builder.Environment.IsDevelopment())
 {
@@ -26,7 +32,8 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddDbContext<AppDbContext>(options =>
 {
     var connectionString = builder.Configuration.GetConnectionString("Default")
-        ?? builder.Configuration["SQLSERVER_CONNECTION_STRING"];
+        ?? builder.Configuration["SQLSERVER_CONNECTION_STRING"]
+        ?? builder.Configuration["DB_CONNECTION_STRING"];
 
     if (!string.IsNullOrWhiteSpace(connectionString))
     {
@@ -84,7 +91,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 builder.Services.AddAuthorization();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
-    options.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
+    options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
 });
 builder.Services.AddCors(options =>
     options.AddPolicy("default", policy =>
@@ -127,16 +135,29 @@ builder.Services.AddSingleton<AzureQueueClient>();
 builder.Services.AddSingleton<AzureBlobService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IStoryService, StoryService>();
+builder.Services.AddScoped<IStoryCreationService, StoryCreationService>();
 builder.Services.AddScoped<ISceneService, SceneService>();
 builder.Services.AddScoped<IModerationService, ModerationService>();
 builder.Services.AddScoped<IOpenAiTextService, OpenAiTextService>();
+builder.Services.AddScoped<IContinuitySummaryService, ContinuitySummaryService>();
 builder.Services.AddScoped<IBlobStorageService, BlobStorageService>();
+builder.Services.AddScoped<IUserPortraitService, UserPortraitService>();
 
 var app = builder.Build();
 
+if (builder.Configuration.GetValue("DB_APPLY_MIGRATIONS", false))
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    if (dbContext.Database.IsRelational())
+    {
+        await dbContext.Database.MigrateAsync();
+    }
+}
+
 if (app.Environment.IsDevelopment())
 {
-    app.UseSwagger(c => c.SerializeAsV2 = true);
+    app.UseSwagger();
     app.UseSwaggerUI();
 }
 
@@ -159,6 +180,13 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+
+if (app.Environment.IsDevelopment() && builder.Configuration.GetValue("DEV_AUTH_ENABLED", false))
+{
+    app.MapPost("/api/auth/dev-login", async (IAuthService authService, CancellationToken cancellationToken) =>
+        Results.Ok(await authService.DevelopmentLoginAsync(cancellationToken)))
+        .AllowAnonymous();
+}
 
 app.Run();
 

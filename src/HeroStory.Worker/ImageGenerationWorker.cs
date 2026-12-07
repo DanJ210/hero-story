@@ -38,7 +38,7 @@ public class ImageGenerationWorker : BackgroundService
         }
     }
 
-    private async Task ProcessMessageAsync(QueueMessage message, CancellationToken cancellationToken)
+    internal async Task ProcessMessageAsync(QueueMessage message, CancellationToken cancellationToken)
     {
         if (message.DequeueCount > _options.MaxDequeueCount)
         {
@@ -51,11 +51,38 @@ public class ImageGenerationWorker : BackgroundService
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var strategies = scope.ServiceProvider.GetRequiredService<IEnumerable<IImageGeneratorStrategy>>();
         var payload = JsonSerializer.Deserialize<JobPayload>(message.MessageText) ?? throw new InvalidOperationException("Queue payload invalid.");
-        var job = await dbContext.GenerationJobs.SingleAsync(x => x.Id == payload.jobId, cancellationToken);
+        var job = await dbContext.GenerationJobs.SingleOrDefaultAsync(x => x.Id == payload.jobId, cancellationToken);
+        if (job is null)
+        {
+            _logger.LogWarning("Skipping stale queue message for missing image job {JobId}.", payload.jobId);
+            await _queueClient.DeleteMessageAsync(message.MessageId, message.PopReceipt, cancellationToken);
+            return;
+        }
+
+        if (job.Status is JobStatus.Completed or JobStatus.Poisoned)
+        {
+            _logger.LogInformation("Skipping terminal image job {JobId} with status {Status}.", job.Id, job.Status);
+            await _queueClient.DeleteMessageAsync(message.MessageId, message.PopReceipt, cancellationToken);
+            return;
+        }
+
         job.Status = JobStatus.Processing;
         job.AttemptCount++;
         job.UpdatedAt = DateTime.UtcNow;
-        await dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            if (job.Status is JobStatus.Completed or JobStatus.Poisoned or JobStatus.Processing)
+            {
+                await _queueClient.DeleteMessageAsync(message.MessageId, message.PopReceipt, cancellationToken);
+                return;
+            }
+
+            throw;
+        }
 
         try
         {
@@ -67,10 +94,34 @@ public class ImageGenerationWorker : BackgroundService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Image generation failed for job {JobId}", job.Id);
+            await dbContext.Entry(job).ReloadAsync(cancellationToken);
+            if (job.Status is JobStatus.Completed or JobStatus.Poisoned)
+            {
+                await _queueClient.DeleteMessageAsync(message.MessageId, message.PopReceipt, cancellationToken);
+                return;
+            }
+
             job.Status = message.DequeueCount >= _options.MaxDequeueCount ? JobStatus.Poisoned : JobStatus.Failed;
-            job.ErrorDetail = ex.Message;
+            job.ErrorDetail = ex is ArtworkPolicyException policyException
+                ? $"{policyException.Code}: {policyException.Message}"
+                : ex.Message;
             job.UpdatedAt = DateTime.UtcNow;
-            await dbContext.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await dbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                await dbContext.Entry(job).ReloadAsync(cancellationToken);
+                if (job.Status is JobStatus.Completed or JobStatus.Poisoned)
+                {
+                    await _queueClient.DeleteMessageAsync(message.MessageId, message.PopReceipt, cancellationToken);
+                    return;
+                }
+
+                throw;
+            }
+
             if (message.DequeueCount >= _options.MaxDequeueCount)
             {
                 await _queueClient.MoveToPoisonAsync(message.MessageText, cancellationToken);
