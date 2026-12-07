@@ -10,11 +10,18 @@ public class PlaceholderImageStrategy : IImageGeneratorStrategy
 {
     private readonly IBlobStorageService _blobStorageService;
     private readonly AppDbContext _dbContext;
+    private readonly int _urlExpiryHours;
 
-    public PlaceholderImageStrategy(IBlobStorageService blobStorageService, AppDbContext dbContext)
+    public PlaceholderImageStrategy(
+        IBlobStorageService blobStorageService,
+        AppDbContext dbContext,
+        IConfiguration? configuration = null)
     {
         _blobStorageService = blobStorageService;
         _dbContext = dbContext;
+        _urlExpiryHours = int.TryParse(
+            configuration?["AZURE_BLOB_SAS_EXPIRY_HOURS"],
+            out var parsed) && parsed > 0 ? parsed : 24;
     }
 
     public string Name => "placeholder";
@@ -35,9 +42,9 @@ public class PlaceholderImageStrategy : IImageGeneratorStrategy
         await using var stream = File.OpenRead(placeholderPath);
         var blobName = $"scenes/{job.SceneId}/placeholder.png";
         await _blobStorageService.UploadPlaceholderAsync(blobName, stream, "image/png", cancellationToken);
-        var url = _blobStorageService.GenerateImageAccessUrl(blobName);
+        var url = await _blobStorageService.GenerateImageAccessUrlAsync(blobName, cancellationToken);
         scene.ImageUrl = url;
-        scene.ImageUrlExpiresAt = DateTime.UtcNow.AddHours(24);
+        scene.ImageUrlExpiresAt = DateTime.UtcNow.AddHours(_urlExpiryHours);
         scene.UpdatedAt = DateTime.UtcNow;
         job.Status = JobStatus.Completed;
         job.CompletedAt = DateTime.UtcNow;

@@ -141,12 +141,14 @@ public class ArtworkRetryIdempotencySliceTests
             }
 
             UploadedBlobNames.Add(blobName);
-            return Task.FromResult(GenerateImageAccessUrl(blobName));
+            return Task.FromResult($"https://blob.test/{blobName}");
         }
 
-        public string GenerateImageAccessUrl(string blobName) => $"https://blob.test/{blobName}";
+        public Task<string> GenerateImageAccessUrlAsync(string blobName, CancellationToken cancellationToken)
+            => Task.FromResult($"https://blob.test/{blobName}");
 
-        public string GenerateImageUrl(string blobName) => GenerateImageAccessUrl(blobName);
+        public Task<string> GenerateImageUrlAsync(string blobName, CancellationToken cancellationToken)
+            => GenerateImageAccessUrlAsync(blobName, cancellationToken);
 
         public Task<string> UploadImageAsync(string blobName, Stream content, string contentType, CancellationToken cancellationToken)
             => UploadPlaceholderAsync(blobName, content, contentType, cancellationToken);

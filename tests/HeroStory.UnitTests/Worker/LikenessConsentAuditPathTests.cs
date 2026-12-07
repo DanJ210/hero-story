@@ -65,8 +65,10 @@ public class LikenessConsentAuditPathTests
                 It.IsAny<string>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync("https://images.test/generated");
-        imageStorage.Setup(storage => storage.GenerateImageAccessUrl(It.IsAny<string>()))
-            .Returns("https://images.test/generated");
+        imageStorage.Setup(storage => storage.GenerateImageAccessUrlAsync(
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync("https://images.test/generated");
         var workerBlobService = LikenessWorkerFixture.CreatePortraitBlobService(configuration);
         var strategy = new OpenAiImageStrategy(
             imageStorage.Object,

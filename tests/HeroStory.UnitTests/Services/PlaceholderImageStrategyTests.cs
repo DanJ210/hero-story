@@ -24,13 +24,16 @@ public class PlaceholderImageStrategyTests
         await dbContext.SaveChangesAsync();
         var blobStorage = new Mock<IBlobStorageService>();
         blobStorage.Setup(storage => storage.UploadPlaceholderAsync(It.IsAny<string>(), It.IsAny<Stream>(), "image/png", It.IsAny<CancellationToken>())).ReturnsAsync("http://127.0.0.1/raw-private-url");
-        blobStorage.Setup(storage => storage.GenerateImageAccessUrl(It.IsAny<string>())).Returns("http://127.0.0.1/signed-url?sig=test");
+        blobStorage.Setup(storage => storage.GenerateImageAccessUrlAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("http://127.0.0.1/signed-url?sig=test");
         var strategy = new PlaceholderImageStrategy(blobStorage.Object, dbContext);
 
         await strategy.GenerateAsync(job, CancellationToken.None);
 
         Assert.Equal("http://127.0.0.1/signed-url?sig=test", scene.ImageUrl);
         Assert.Equal(JobStatus.Completed, job.Status);
-        blobStorage.Verify(storage => storage.GenerateImageAccessUrl($"scenes/{scene.Id}/placeholder.png"), Times.Once);
+        blobStorage.Verify(storage => storage.GenerateImageAccessUrlAsync(
+            $"scenes/{scene.Id}/placeholder.png",
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 }

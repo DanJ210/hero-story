@@ -43,7 +43,8 @@ public class OpenAiImageStrategyLikenessPolicyTests
         await dbContext.SaveChangesAsync();
         var handler = new RecordingOpenAiHandler();
         var imageStorage = new Mock<IBlobStorageService>();
-        imageStorage.Setup(storage => storage.GenerateImageAccessUrl(It.IsAny<string>())).Returns("https://blob.test/accepted.png");
+        imageStorage.Setup(storage => storage.GenerateImageAccessUrlAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("https://blob.test/accepted.png");
 
         await CreateStrategy(dbContext, handler, imageStorage).GenerateAsync(job, CancellationToken.None);
 

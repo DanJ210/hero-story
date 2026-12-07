@@ -4,6 +4,7 @@
     "HeroStory.Worker": {
       "commandName": "Project",
       "dotnetRunMessages": true,
+      "applicationUrl": "http://localhost:8081",
       "environmentVariables": {
         "DOTNET_ENVIRONMENT": "Development"
       }

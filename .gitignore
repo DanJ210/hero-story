@@ -6,4 +6,6 @@ artifacts/
 node_modules/
 dist/
 .env
+.azure/*
+!.azure/deployment-plan.md
 coverage/
